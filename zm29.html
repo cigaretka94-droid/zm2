@@ -1,0 +1,2730 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Зомби-Арена</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #0a0a0f;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    position: fixed; overscroll-behavior: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+"use strict";
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 100));
+resize();
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const rand = (a, b) => a + Math.random() * (b - a);
+const dist2 = (x1,y1,x2,y2) => { const dx=x2-x1, dy=y2-y1; return dx*dx+dy*dy; };
+
+// ---------- Оружие ----------
+const WEAPONS = {
+  rifle:  { name: 'Автомат', damage: 12, fireRate: 0.12, spread: 0.04, pellets: 1, speed: 900, bulletR: 4, color: '#ffe066',
+            shootFreq: 520, shootEnd: 180, shotLoud: 0.06 },
+  pistol: { name: 'Пистолет', damage: 18, fireRate: 0.28, spread: 0.02, pellets: 1, speed: 1000, bulletR: 3.5, color: '#ffcc44',
+            shootFreq: 380, shootEnd: 140, shotLoud: 0.07 },
+  shotgun:{ name: 'Дробовик', damage: 9,  fireRate: 0.65, spread: 0.18, pellets: 7, speed: 850, bulletR: 3, color: '#ff9944',
+            shootFreq: 200, shootEnd: 60, shotLoud: 0.11 },
+  flamethrower: { name: 'Огнемёт', damage: 4, fireRate: 0.05, spread: 0, pellets: 1, speed: 500, bulletR: 6, color: '#ff8818',
+            shootFreq: 100, shootEnd: 60, shotLoud: 0.05, isFlame: true },
+};
+const WEAPON_ORDER = ['rifle', 'pistol', 'shotgun', 'flamethrower'];
+
+// ---------- Локации ----------
+const LOCATIONS = {
+  yard: {
+    name: 'Двор', desc: 'Открытая арена с укрытиями',
+    w: 2400, h: 2400, spawn: { x: 1200, y: 1200 },
+    walls: [
+      {x:0, y:0, w:2400, h:60}, {x:0, y:2340, w:2400, h:60},
+      {x:0, y:0, w:60, h:2400}, {x:2340, y:0, w:60, h:2400},
+      {x:420, y:380, w:220, h:70}, {x:420, y:380, w:70, h:220},
+      {x:1500, y:400, w:80, h:300}, {x:900, y:800, w:400, h:70},
+      {x:900, y:800, w:70, h:260}, {x:1300, y:1000, w:70, h:400},
+      {x:400, y:1200, w:300, h:70}, {x:1700, y:1300, w:200, h:200},
+      {x:1000, y:1600, w:350, h:70}, {x:1000, y:1600, w:70, h:300},
+      {x:1700, y:1750, w:250, h:70}, {x:600, y:1750, w:70, h:250},
+      {x:2000, y:800, w:70, h:300}, {x:250, y:700, w:70, h:200},
+    ],
+    decor: [
+      {type:'house', x:150, y:150, w:200, h:150},
+      {type:'house', x:2050, y:150, w:180, h:180},
+      {type:'house', x:150, y:2100, w:200, h:150},
+      {type:'house', x:2050, y:2100, w:200, h:150},
+      {type:'car', x:700, y:1500},
+      {type:'car', x:1700, y:1000},
+      {type:'car', x:800, y:2000},
+      {type:'car', x:1900, y:2200},
+      {type:'soldier', x:1100, y:600},
+      {type:'soldier', x:1400, y:1400},
+      {type:'soldier', x:600, y:1000},
+      {type:'soldier', x:1800, y:1900},
+      {type:'tree', x:500, y:600},
+      {type:'tree', x:2000, y:1200},
+      {type:'tree', x:300, y:1700},
+      {type:'tree', x:1300, y:2000},
+      {type:'tree', x:1900, y:600},
+      {type:'pond', x:1550, y:2200, r:90},
+      {type:'flowerbed', x:2250, y:1100, w:90, h:40},
+      {type:'flowerbed', x:200, y:1550, w:110, h:36},
+      {type:'flowerbed', x:1600, y:1900, w:70, h:70},
+    ]
+  },
+  maze: {
+    name: 'Лабиринт', desc: 'Узкие коридоры',
+    w: 2000, h: 2000, spawn: { x: 1000, y: 1000 },
+    walls: [
+      {x:0, y:0, w:2000, h:60}, {x:0, y:1940, w:2000, h:60},
+      {x:0, y:0, w:60, h:2000}, {x:1940, y:0, w:60, h:2000},
+      {x:300, y:300, w:1400, h:60}, {x:300, y:1640, w:1400, h:60},
+      {x:300, y:300, w:60, h:1400}, {x:1640, y:300, w:60, h:1400},
+      {x:600, y:600, w:80, h:500}, {x:600, y:600, w:400, h:80},
+      {x:1300, y:600, w:80, h:400}, {x:1000, y:900, w:400, h:80},
+      {x:600, y:1300, w:500, h:80}, {x:1300, y:1300, w:80, h:300},
+      {x:1000, y:600, w:80, h:300}, {x:900, y:900, w:200, h:200},
+    ],
+    decor: [
+      {type:'house', x:100, y:100, w:160, h:160},
+      {type:'house', x:1740, y:100, w:160, h:160},
+      {type:'house', x:100, y:1740, w:160, h:160},
+      {type:'house', x:1740, y:1740, w:160, h:160},
+      {type:'car', x:1000, y:400},
+      {type:'car', x:1000, y:1500},
+      {type:'soldier', x:500, y:1000},
+      {type:'soldier', x:1500, y:1000},
+      {type:'tree', x:800, y:1000},
+      {type:'tree', x:1200, y:1000},
+      {type:'pond', x:1450, y:500, r:70},
+      {type:'flowerbed', x:450, y:450, w:70, h:36},
+      {type:'flowerbed', x:1550, y:1450, w:70, h:36},
+    ]
+  },
+  field: {
+    name: 'Открытое поле', desc: 'Мало укрытий',
+    w: 3000, h: 3000, spawn: { x: 1500, y: 1500 },
+    walls: [
+      {x:0, y:0, w:3000, h:60}, {x:0, y:2940, w:3000, h:60},
+      {x:0, y:0, w:60, h:3000}, {x:2940, y:0, w:60, h:3000},
+      {x:700, y:700, w:100, h:300}, {x:2200, y:700, w:300, h:100},
+      {x:700, y:2000, w:300, h:100}, {x:2200, y:2200, w:100, h:300},
+      {x:1400, y:1400, w:200, h:200},
+    ],
+    decor: [
+      {type:'house', x:150, y:150, w:220, h:180},
+      {type:'house', x:2600, y:150, w:220, h:180},
+      {type:'house', x:150, y:2600, w:220, h:180},
+      {type:'house', x:2600, y:2600, w:220, h:180},
+      {type:'car', x:1000, y:1000},
+      {type:'car', x:2000, y:1000},
+      {type:'car', x:1000, y:2000},
+      {type:'car', x:2000, y:2000},
+      {type:'tree', x:500, y:1500},
+      {type:'tree', x:2500, y:1500},
+      {type:'tree', x:1500, y:500},
+      {type:'tree', x:1500, y:2500},
+      {type:'tree', x:400, y:400},
+      {type:'tree', x:2600, y:400},
+      {type:'pond', x:2400, y:1800, r:110},
+      {type:'flowerbed', x:1200, y:1200, w:100, h:40},
+      {type:'flowerbed', x:1800, y:2400, w:100, h:40},
+    ]
+  }
+};
+
+let currentLocKey = 'yard';
+let WORLD = { w: 2400, h:2400 };
+let walls = [];
+let decor = [];
+let obstacles = [];
+const WALL_T = 60;
+
+function prepareDecor() {
+  for (let i = 0; i < decor.length; i++) {
+    const d = decor[i];
+    if (d.type === 'pond') {
+      if (!d.shape) {
+        const verts = 12 + Math.floor(Math.random() * 3);
+        d.shape = [];
+        for (let k = 0; k < verts; k++) {
+          const a = (k / verts) * Math.PI * 2;
+          const r = d.r * (0.85 + Math.sin(k * 2.3) * 0.08 + (k % 3) * 0.02);
+          d.shape.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+        }
+      }
+      if (!d.reeds) {
+        d.reeds = [];
+        const count = 10;
+        for (let k = 0; k < count; k++) {
+          const a = (k / count) * Math.PI * 2 + 0.3;
+          const rx = Math.cos(a) * (d.r + 8);
+          const ry = Math.sin(a) * (d.r + 8);
+          const height = 18 + Math.random() * 12;
+          const lean = (Math.random() - 0.5) * 6;
+          d.reeds.push({ rx, ry, height, lean });
+        }
+      }
+    } else if (d.type === 'flowerbed') {
+      if (!d.flowers) {
+        d.flowers = [];
+        const colors = ['#ff3355', '#ffdd44', '#ff88cc', '#ffffff', '#aa55ff', '#ff6644', '#66ccff'];
+        const count = Math.min(12, Math.max(4, Math.floor(d.w * d.h / 300)));
+        for (let k = 0; k < count; k++) {
+          d.flowers.push({
+            ox: -d.w / 2 + 6 + Math.random() * (d.w - 12),
+            oy: -d.h / 2 + 6 + Math.random() * (d.h - 12),
+            color: colors[Math.floor(Math.random() * colors.length)],
+          });
+        }
+      }
+    }
+  }
+}
+
+function loadLocation(key) {
+  currentLocKey = key;
+  const loc = LOCATIONS[key];
+  WORLD = { w: loc.w, h: loc.h };
+  walls = loc.walls;
+  decor = loc.decor;
+  prepareDecor();
+  rebuildObstacles();
+}
+
+function rebuildObstacles() {
+  obstacles = [];
+  for (let i = 0; i < walls.length; i++) obstacles.push(walls[i]);
+  for (let i = 0; i < decor.length; i++) {
+    const d = decor[i];
+    if (d.type === 'house') {
+      obstacles.push({ x: d.x, y: d.y, w: d.w, h: d.h });
+    } else if (d.type === 'car') {
+      obstacles.push({ x: d.x - 35, y: d.y - 18, w: 70, h: 36 });
+    } else if (d.type === 'tree') {
+      obstacles.push({ x: d.x - 14, y: d.y - 14, w: 28, h: 28 });
+    } else if (d.type === 'pond') {
+      obstacles.push({ x: d.x - d.r, y: d.y - d.r, w: d.r * 2, h: d.r * 2 });
+    } else if (d.type === 'flowerbed') {
+      obstacles.push({ x: d.x - d.w / 2, y: d.y - d.h / 2, w: d.w, h: d.h });
+    }
+  }
+}
+
+// ---------- Игрок ----------
+const player = {
+  x: 1200, y: 1200, r: 18, speed: 220,
+  hp: 100, maxHp: 100,
+  armor: 0, maxArmor: 100,
+  medkits: 0, maxMedkits: 5,
+  aimX: 1, aimY: 0,
+  fireCooldown: 0, flash: 0, hitFlash: 0,
+  dead: false,
+  walkPhase: 0, runDirX: 0, runDirY: 0,
+  rageTime: 0, maxRageTime: 6,
+  weapon: 'rifle',
+  spinTime: 0, maxSpinTime: 8,
+  spinAngle: 0,
+  spinDamageCooldown: 0,
+  burning: 0,
+};
+
+const cam = { x: player.x, y: player.y };
+
+let zombies = [];
+let bullets = [];
+let flames = [];
+let fireballs = [];
+let particles = [];
+let bloodDrops = [];
+let bloodPools = [];
+let pickups = [];
+let wave = 0;
+let waveZombiesLeft = 0;
+let waveZombiesAlive = 0;
+let waveTimer = 0;
+let spawnTimer = 0;
+let score = 0;
+let gameState = 'menu';
+let aimHoldTimer = 0;
+let pickupTimer = 0;
+
+let fpsFrames = 0;
+let fpsLastTime = 0;
+let fpsValue = 0;
+
+// ---------- Джойстики ----------
+const joy = {
+  move: { active:false, id:null, baseX:0, baseY:0, dx:0, dy:0, maxR:70 },
+  aim:  { active:false, id:null, baseX:0, baseY:0, dx:0, dy:0, maxR:70 },
+};
+
+// ---------- Звук ----------
+let audioCtx = null;
+let audioReady = false;
+let soundEnabled = true;
+let audioBlocked = false;
+let lastSoundTime = 0;
+
+function initAudio(){
+  if (audioReady || audioBlocked) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { audioBlocked = true; return; }
+    audioCtx = new AC();
+    audioReady = true;
+  } catch(e) { audioBlocked = true; }
+}
+function canPlaySound() {
+  if (!audioReady || !soundEnabled || audioBlocked) return false;
+  if (!audioCtx || audioCtx.state !== 'running') return false;
+  const now = Date.now();
+  if (now - lastSoundTime < 90) return false;
+  lastSoundTime = now;
+  return true;
+}
+function playTone(freqStart, freqEnd, duration, loud, waveType) {
+  if (!canPlaySound()) return;
+  try {
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = waveType || 'sine';
+    osc.frequency.value = freqStart;
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + duration);
+    gain.gain.value = loud;
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + duration + 0.02);
+    osc.onended = () => {
+      try { osc.disconnect(); gain.disconnect(); } catch(e){}
+    };
+  } catch(e) {}
+}
+function playShoot(weaponKey){
+  const w = WEAPONS[weaponKey] || WEAPONS.rifle;
+  playTone(w.shootFreq, w.shootEnd, 0.09, w.shotLoud, 'square');
+}
+function playHit(){ playTone(240, 80, 0.1, 0.07, 'triangle'); }
+function playDeath(){ playTone(200, 40, 0.3, 0.08, 'sawtooth'); }
+function playPickup(){ playTone(660, 1320, 0.18, 0.08, 'sine'); }
+function playRage(){ playTone(180, 720, 0.45, 0.1, 'sawtooth'); }
+function playWeaponSwitch(){ playTone(300, 500, 0.06, 0.05, 'square'); }
+function playSpinStart(){ playTone(600, 1200, 0.15, 0.09, 'sawtooth'); }
+function setSoundEnabled(v) {
+  soundEnabled = v;
+  if (audioCtx && audioCtx.state === 'suspended') {
+    try { audioCtx.resume(); } catch(e){}
+  }
+}
+
+// ---------- Коллизии ----------
+function collideCircleRect(cx, cy, r, rect) {
+  const nx = clamp(cx, rect.x, rect.x + rect.w);
+  const ny = clamp(cy, rect.y, rect.y + rect.h);
+  const dx = cx - nx, dy = cy - ny;
+  const d2 = dx*dx + dy*dy;
+  if (d2 >= r*r) return null;
+  const d = Math.sqrt(d2) || 0.0001;
+  return { nx: dx/d, ny: dy/d, overlap: r - d };
+}
+function resolveObstacles(obj) {
+  for (let i = 0; i < obstacles.length; i++) {
+    const hit = collideCircleRect(obj.x, obj.y, obj.r, obstacles[i]);
+    if (hit) {
+      obj.x += hit.nx * hit.overlap;
+      obj.y += hit.ny * hit.overlap;
+    }
+  }
+}
+function pointInObstacle(x, y) {
+  for (let i = 0; i < obstacles.length; i++) {
+    const w = obstacles[i];
+    if (x >= w.x && x <= w.x + w.w && y >= w.y && y <= w.y + w.h) return true;
+  }
+  return false;
+}
+
+// ---------- Частицы ----------
+const MAX_PARTICLES = 30;
+function spawnParticles(x, y, count, color, speedMin, speedMax, life) {
+  const room = MAX_PARTICLES - particles.length;
+  if (room <= 0) return;
+  const actual = Math.min(count, room);
+  for (let i = 0; i < actual; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = rand(speedMin, speedMax);
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s,
+      life: life || 0.4,
+      maxLife: life || 0.4,
+      color: color || '#cc3333',
+      size: rand(2, 4),
+    });
+  }
+}
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.92;
+    p.vy *= 0.92;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+// ---------- Пламя ----------
+const MAX_FLAMES = 40;
+function spawnFlame(x, y, dirX, dirY) {
+  if (flames.length >= MAX_FLAMES) return;
+  const spread = (Math.random() - 0.5) * 0.6;
+  const a = Math.atan2(dirY, dirX) + spread;
+  const speed = rand(200, 320);
+  flames.push({
+    x, y,
+    vx: Math.cos(a) * speed,
+    vy: Math.sin(a) * speed,
+    life: rand(0.5, 0.8),
+    maxLife: 0.8,
+    size: rand(5, 9),
+  });
+}
+function updateFlames(dt) {
+  for (let i = flames.length - 1; i >= 0; i--) {
+    const f = flames[i];
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.vx *= 0.94;
+    f.vy *= 0.94;
+    f.life -= dt;
+    if (f.life <= 0) { flames.splice(i, 1); continue; }
+
+    for (let j = 0; j < zombies.length; j++) {
+      const z = zombies[j];
+      if (dist2(f.x, f.y, z.x, z.y) < (z.r + f.size) * (z.r + f.size)) {
+        z.burning = Math.max(z.burning || 0, 1.5);
+        break;
+      }
+    }
+  }
+}
+
+// ---------- Огненные снаряды ----------
+const MAX_FIREBALLS = 15;
+function spawnFireball(x, y, dirX, dirY) {
+  if (fireballs.length >= MAX_FIREBALLS) return;
+  const speed = 280;
+  fireballs.push({
+    x, y,
+    vx: dirX * speed,
+    vy: dirY * speed,
+    r: 8,
+    life: 2.0,
+  });
+}
+function updateFireballs(dt) {
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const f = fireballs[i];
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.life -= dt;
+
+    if (dist2(f.x, f.y, player.x, player.y) < (f.r + player.r) * (f.r + player.r)) {
+      let dmg = 12;
+      if (player.armor > 0) {
+        const absorbed = Math.min(player.armor, dmg * 0.5);
+        player.armor -= absorbed; dmg -= absorbed;
+      }
+      player.hp -= dmg;
+      player.hitFlash = 0.2;
+      player.burning = Math.max(player.burning, 1.0);
+      spawnParticles(f.x, f.y, 6, '#ff8818', 40, 100, 0.3);
+      playHit();
+      if (player.hp <= 0) {
+        player.hp = 0; player.dead = true; gameState = 'gameover';
+        playDeath();
+      }
+      fireballs.splice(i, 1);
+      continue;
+    }
+
+    if (f.life <= 0 || f.x < 0 || f.x > WORLD.w || f.y < 0 || f.y > WORLD.h) {
+      fireballs.splice(i, 1);
+    }
+  }
+}
+
+// ---------- Кровь ----------
+const MAX_BLOOD_DROPS = 50;
+const MAX_BLOOD_POOLS = 20;
+
+function spawnBloodSplash(x, y, dirX, dirY, count, force) {
+  if (bloodDrops.length >= MAX_BLOOD_DROPS) return;
+  const room = MAX_BLOOD_DROPS - bloodDrops.length;
+  const actual = Math.min(count, room);
+  const baseAngle = Math.atan2(dirY, dirX);
+  for (let i = 0; i < actual; i++) {
+    const a = baseAngle + (Math.random() - 0.5) * 1.6;
+    const speed = rand(60, 200) * (force || 1);
+    bloodDrops.push({
+      x: x + rand(-4, 4),
+      y: y + rand(-4, 4),
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      size: rand(2, 4),
+      life: rand(0.5, 1.0),
+      maxLife: 1.0,
+    });
+  }
+}
+
+function spawnBloodPool(x, y, radius) {
+  if (bloodPools.length >= MAX_BLOOD_POOLS) bloodPools.shift();
+  const verts = 5 + Math.floor(Math.random() * 4);
+  const shape = [];
+  for (let i = 0; i < verts; i++) {
+    const a = (i / verts) * Math.PI * 2 + Math.random() * 0.5;
+    const r = (radius || 20) * (0.6 + Math.random() * 0.6);
+    shape.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+  }
+  bloodPools.push({ x, y, radius: radius || 20, life: 30, shape });
+}
+function updateBlood(dt) {
+  for (let i = bloodDrops.length - 1; i >= 0; i--) {
+    const d = bloodDrops[i];
+    d.x += d.vx * dt;
+    d.y += d.vy * dt;
+    d.vx *= 0.94;
+    d.vy *= 0.94;
+    d.life -= dt;
+    if (d.life <= 0) bloodDrops.splice(i, 1);
+  }
+  for (let i = bloodPools.length - 1; i >= 0; i--) {
+    const p = bloodPools[i];
+    p.life -= dt;
+    if (p.life <= 0) bloodPools.splice(i, 1);
+  }
+}
+
+// ---------- Подарки ----------
+function spawnPickup() {
+  const margin = WALL_T + 60;
+  let x, y, tries = 0;
+  do {
+    x = rand(margin, WORLD.w - margin);
+    y = rand(margin, WORLD.h - margin);
+    tries++;
+  } while (pointInObstacle(x, y) && tries < 40);
+  if (tries >= 40) return;
+  const r = Math.random();
+  const type = r < 0.4 ? 'medkit' : r < 0.8 ? 'armor' : 'rage';
+  pickups.push({ x, y, r: 14, type, life: 30 });
+}
+function updatePickups(dt) {
+  pickupTimer -= dt;
+  if (pickupTimer <= 0 && pickups.length < 6) {
+    spawnPickup();
+    pickupTimer = 5 + Math.random() * 4;
+  }
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const p = pickups[i];
+    p.life -= dt;
+    if (p.life <= 0) { pickups.splice(i, 1); continue; }
+    if (dist2(p.x, p.y, player.x, player.y) < (p.r + player.r + 4) * (p.r + player.r + 4)) {
+      if (p.type === 'medkit') {
+        // Копим аптечки, если HP полное или уже есть запас
+        if (player.hp >= player.maxHp || player.medkits >= player.maxMedkits) {
+          if (player.medkits < player.maxMedkits) {
+            player.medkits++;
+            playPickup();
+          } else {
+            // если и HP полно, и аптечки заполнены — лечим сразу
+            player.hp = Math.min(player.maxHp, player.hp + 25);
+            playPickup();
+          }
+        } else {
+          // HP не полное — лечим сразу
+          player.hp = Math.min(player.maxHp, player.hp + 25);
+          playPickup();
+        }
+      } else if (p.type === 'armor') {
+        player.armor = Math.min(player.maxArmor, player.armor + 50);
+        playPickup();
+      } else {
+        player.rageTime = player.maxRageTime;
+        playRage();
+      }
+      pickups.splice(i, 1);
+    }
+  }
+}
+
+// ---------- Волны ----------
+function startWave(n) {
+  wave = n;
+  waveZombiesLeft = 5 + Math.floor(n * 3);
+  waveZombiesAlive = 0;
+  spawnTimer = 0.4;
+  waveTimer = 0;
+}
+function spawnZombie(type) {
+  const margin = WALL_T + 40;
+  let x, y, tries = 0;
+
+  if (type === 'flying') {
+    const side = Math.floor(Math.random() * 4);
+    if (side === 0) { x = rand(0, WORLD.w); y = -40; }
+    else if (side === 1) { x = rand(0, WORLD.w); y = WORLD.h + 40; }
+    else if (side === 2) { x = -40; y = rand(0, WORLD.h); }
+    else { x = WORLD.w + 40; y = rand(0, WORLD.h); }
+  } else {
+    do {
+      const side = Math.floor(Math.random() * 4);
+      if (side === 0) { x = rand(margin, WORLD.w - margin); y = margin; }
+      else if (side === 1) { x = rand(margin, WORLD.w - margin); y = WORLD.h - margin; }
+      else if (side === 2) { x = margin; y = rand(margin, WORLD.h - margin); }
+      else { x = WORLD.w - margin; y = rand(margin, WORLD.h - margin); }
+      tries++;
+    } while (pointInObstacle(x, y) && tries < 30);
+  }
+
+  if (type === 'flying') {
+    const speed = 90 + wave * 5;
+    const hp = 14 + wave * 4;
+    zombies.push({
+      x, y, r: 13,
+      speed, hp, maxHp: hp,
+      hitFlash: 0,
+      attackCooldown: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      burning: 0,
+      flying: true,
+      spitting: false,
+      spitCooldown: rand(1.5, 3.0),
+      spitWindup: 0,
+    });
+  } else if (type === 'brute') {
+    const speed = 40 + wave * 3;
+    const hp = 60 + wave * 12;
+    zombies.push({
+      x, y, r: 22,
+      speed, hp, maxHp: hp,
+      hitFlash: 0,
+      attackCooldown: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      burning: 0,
+      flying: false,
+      brute: true,
+    });
+  } else if (type === 'crawler') {
+    // Ползун: маленький, быстрый, хрупкий
+    const speed = 110 + wave * 8;
+    const hp = 10 + wave * 3;
+    zombies.push({
+      x, y, r: 10,
+      speed, hp, maxHp: hp,
+      hitFlash: 0,
+      attackCooldown: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      burning: 0,
+      flying: false,
+      crawler: true,
+    });
+  } else if (type === 'tank') {
+    // Танк: огромный, медленный, много HP, сильный удар
+    const speed = 30 + wave * 2;
+    const hp = 120 + wave * 20;
+    zombies.push({
+      x, y, r: 28,
+      speed, hp, maxHp: hp,
+      hitFlash: 0,
+      attackCooldown: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      burning: 0,
+      flying: false,
+      tank: true,
+    });
+  } else {
+    const speed = 55 + wave * 6;
+    const hp = 20 + wave * 6;
+    zombies.push({
+      x, y, r: 15,
+      speed, hp, maxHp: hp,
+      hitFlash: 0,
+      attackCooldown: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      burning: 0,
+      flying: false,
+    });
+  }
+  waveZombiesLeft--;
+  waveZombiesAlive++;
+}
+
+// ---------- Игрок ----------
+function updatePlayer(dt) {
+  if (player.dead) return;
+
+  if (player.burning > 0) {
+    player.burning -= dt;
+    player.hp -= 6 * dt;
+    if (Math.random() < 0.3) {
+      spawnParticles(player.x + rand(-8, 8), player.y + rand(-8, 8), 1, '#ff8818', 10, 30, 0.3);
+    }
+    if (player.hp <= 0) {
+      player.hp = 0; player.dead = true; gameState = 'gameover';
+      playDeath();
+      return;
+    }
+  }
+
+  if (player.rageTime > 0) {
+    player.rageTime -= dt;
+    if (player.rageTime <= 0) player.rageTime = 0;
+  }
+
+  if (player.spinTime > 0) {
+    player.spinTime -= dt;
+    player.spinAngle += dt * 20;
+    player.spinDamageCooldown -= dt;
+    if (player.spinDamageCooldown <= 0) {
+      player.spinDamageCooldown = 0.15;
+      const spinRadius = 80;
+      for (let i = zombies.length - 1; i >= 0; i--) {
+        const z = zombies[i];
+        if (dist2(player.x, player.y, z.x, z.y) < (spinRadius + z.r) * (spinRadius + z.r)) {
+          z.hp -= 25;
+          z.hitFlash = 0.15;
+          spawnBloodSplash(z.x, z.y, z.x - player.x, z.y - player.y, 4, 1.2);
+          playHit();
+          if (z.hp <= 0) {
+            spawnBloodSplash(z.x, z.y, z.x - player.x, z.y - player.y, 8, 1.6);
+            spawnBloodPool(z.x, z.y, 25);
+            spawnParticles(z.x, z.y, 6, '#cc3333', 60, 180, 0.4);
+            playDeath();
+            score += 10;
+            waveZombiesAlive--;
+            zombies.splice(i, 1);
+          }
+        }
+      }
+    }
+    if (player.spinTime <= 0) player.spinTime = 0;
+  }
+
+  let mx = 0, my = 0;
+  if (joy.move.active) { mx = joy.move.dx; my = joy.move.dy; }
+  const mag = Math.sqrt(mx*mx + my*my);
+  if (mag > 0.001) {
+    const m = Math.min(mag, 1);
+    const nx = mx / mag, ny = my / mag;
+    const speedMul = player.rageTime > 0 ? 1.3 : 1;
+    player.x += nx * player.speed * speedMul * m * dt;
+    player.y += ny * player.speed * speedMul * m * dt;
+    player.runDirX = nx;
+    player.runDirY = ny;
+    player.walkPhase += dt * 12 * m;
+    if (Math.sin(player.walkPhase) > 0.85 && Math.random() < 0.3) {
+      spawnParticles(player.x - nx * 8, player.y - ny * 8, 1, '#7a8a5a', 10, 30, 0.35);
+    }
+  }
+
+  resolveObstacles(player);
+  player.x = clamp(player.x, WALL_T + player.r, WORLD.w - WALL_T - player.r);
+  player.y = clamp(player.y, WALL_T + player.r, WORLD.h - WALL_T - player.r);
+
+  if (joy.aim.active) {
+    const a = Math.atan2(joy.aim.dy, joy.aim.dx);
+    player.aimX = Math.cos(a);
+    player.aimY = Math.sin(a);
+    aimHoldTimer = 0.8;
+  } else if (aimHoldTimer > 0) {
+    aimHoldTimer -= dt;
+  }
+
+  const w = WEAPONS[player.weapon];
+  const fireRateMul = player.rageTime > 0 ? 1.8 : 1;
+  player.fireCooldown -= dt;
+  if (player.fireCooldown <= 0 && (joy.aim.active || aimHoldTimer > 0)) {
+    fireWeapon();
+    player.fireCooldown = w.fireRate / fireRateMul;
+  }
+  if (player.flash > 0) player.flash -= dt;
+  if (player.hitFlash > 0) player.hitFlash -= dt;
+}
+
+function fireWeapon() {
+  const w = WEAPONS[player.weapon];
+  const dmgMul = player.rageTime > 0 ? 1.5 : 1;
+  const baseAngle = Math.atan2(player.aimY, player.aimX);
+
+  if (w.isFlame) {
+    const fx = player.x + Math.cos(baseAngle) * (player.r + 10);
+    const fy = player.y + Math.sin(baseAngle) * (player.r + 10);
+    spawnFlame(fx, fy, player.aimX, player.aimY);
+    spawnFlame(fx, fy, player.aimX, player.aimY);
+    player.flash = 0.05;
+    playShoot(player.weapon);
+    return;
+  }
+
+  for (let i = 0; i < w.pellets; i++) {
+    const a = baseAngle + rand(-w.spread, w.spread);
+    bullets.push({
+      x: player.x + Math.cos(a) * (player.r + 6),
+      y: player.y + Math.sin(a) * (player.r + 6),
+      vx: Math.cos(a) * w.speed,
+      vy: Math.sin(a) * w.speed,
+      r: w.bulletR,
+      damage: w.damage * dmgMul,
+      life: 1.2,
+      color: w.color,
+    });
+  }
+  player.flash = 0.06;
+  playShoot(player.weapon);
+}
+
+// ---------- Использование аптечки ----------
+function useMedkit() {
+  if (player.medkits <= 0) return false;
+  if (player.hp >= player.maxHp) return false;
+  player.medkits--;
+  player.hp = Math.min(player.maxHp, player.hp + 25);
+  playPickup();
+  spawnParticles(player.x, player.y, 6, '#44ff88', 40, 100, 0.4);
+  return true;
+}
+
+// ---------- Пули ----------
+function updateBullets(dt) {
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.life -= dt;
+
+    if (pointInObstacle(b.x, b.y)) {
+      bullets.splice(i, 1); continue;
+    }
+
+    let hitZombie = false;
+    for (let j = 0; j < zombies.length; j++) {
+      const z = zombies[j];
+      if (dist2(b.x, b.y, z.x, z.y) < (z.r + b.r) * (z.r + b.r)) {
+        z.hp -= b.damage;
+        z.hitFlash = 0.12;
+        spawnBloodSplash(b.x, b.y, b.vx, b.vy, 4, 1.0);
+        playHit();
+        if (z.hp <= 0) {
+          spawnBloodSplash(z.x, z.y, b.vx, b.vy, 8, 1.6);
+          spawnBloodPool(z.x, z.y, 25);
+          spawnParticles(z.x, z.y, 6, '#cc3333', 60, 180, 0.4);
+          playDeath();
+          score += 10;
+          waveZombiesAlive--;
+          zombies.splice(j, 1);
+        }
+        hitZombie = true; break;
+      }
+    }
+    if (hitZombie) { bullets.splice(i, 1); continue; }
+
+    if (b.life <= 0 || b.x < 0 || b.x > WORLD.w || b.y < 0 || b.y > WORLD.h) {
+      bullets.splice(i, 1);
+    }
+  }
+}
+
+// ---------- Зомби ----------
+function updateZombies(dt) {
+  const p = player;
+  for (let i = 0; i < zombies.length; i++) {
+    const z = zombies[i];
+
+    if (z.burning > 0) {
+      z.burning -= dt;
+      z.hp -= 15 * dt;
+      if (Math.random() < 0.3) {
+        spawnParticles(z.x + rand(-5, 5), z.y + rand(-5, 5), 1, '#ff8818', 10, 30, 0.3);
+      }
+      if (z.hp <= 0) {
+        spawnBloodPool(z.x, z.y, 25);
+        spawnParticles(z.x, z.y, 6, '#cc3333', 60, 180, 0.4);
+        playDeath();
+        score += 10;
+        waveZombiesAlive--;
+        zombies.splice(i, 1);
+        continue;
+      }
+    }
+
+    let dx = p.x - z.x, dy = p.y - z.y;
+    const d2 = dx*dx + dy*dy;
+    const d = Math.sqrt(d2) || 0.0001;
+    dx /= d; dy /= d;
+
+    if (z.flying) {
+      z.spitCooldown -= dt;
+      if (z.spitCooldown <= 0 && d < 300 && !p.dead) {
+        z.spitting = true;
+        z.spitWindup = 0.3;
+        z.spitCooldown = 2.5 + Math.random() * 1.5;
+      }
+      if (z.spitting) {
+        z.spitWindup -= dt;
+        if (z.spitWindup <= 0) {
+          spawnFireball(z.x + dx * z.r, z.y + dy * z.r, dx, dy);
+          z.spitting = false;
+          playHit();
+        }
+      }
+    }
+
+    const stopDist = z.r + p.r + 2;
+    if (d > stopDist && !z.spitting) {
+      let moveX = dx, moveY = dy;
+
+      if (z.flying) {
+        // Летающие игнорируют препятствия
+      } else {
+        const lookAhead = z.r + 28;
+        if (pointInObstacle(z.x + dx * lookAhead, z.y + dy * lookAhead)) {
+          const angles = [0.5, -0.5, 1.0, -1.0, 1.6, -1.6];
+          let found = false;
+          for (let a = 0; a < angles.length; a++) {
+            const ang = Math.atan2(dy, dx) + angles[a];
+            const tx = Math.cos(ang), ty = Math.sin(ang);
+            if (!pointInObstacle(z.x + tx * lookAhead, z.y + ty * lookAhead)) {
+              moveX = tx; moveY = ty; found = true; break;
+            }
+          }
+          if (!found) {
+            const perp = Math.atan2(dy, dx) + (i % 2 === 0 ? Math.PI/2 : -Math.PI/2);
+            moveX = Math.cos(perp); moveY = Math.sin(perp);
+          }
+        }
+      }
+
+      const step = z.speed * dt;
+      if (d - step < stopDist) {
+        z.x += dx * (d - stopDist);
+        z.y += dy * (d - stopDist);
+      } else {
+        z.x += moveX * step;
+        z.y += moveY * step;
+      }
+      z.walkPhase += dt * (z.flying ? 12 : 8);
+    }
+
+    if (!z.flying && zombies.length <= 10) {
+      for (let j = i + 1; j < zombies.length; j++) {
+        const o = zombies[j];
+        if (o.flying) continue;
+        const ddx = o.x - z.x, ddy = o.y - z.y;
+        const dd2 = ddx*ddx + ddy*ddy;
+        const minDist = z.r + o.r + 4;
+        if (dd2 < minDist * minDist) {
+          const dd = Math.sqrt(dd2) || 0.0001;
+          const push = (minDist - dd) * 0.5;
+          const nx = ddx / dd, ny = ddy / dd;
+          z.x -= nx * push; z.y -= ny * push;
+          o.x += nx * push; o.y += ny * push;
+        }
+      }
+    }
+
+    if (!z.flying) {
+      resolveObstacles(z);
+      z.x = clamp(z.x, WALL_T + z.r, WORLD.w - WALL_T - z.r);
+      z.y = clamp(z.y, WALL_T + z.r, WORLD.h - WALL_T - z.r);
+    } else {
+      z.x = clamp(z.x, -200, WORLD.w + 200);
+      z.y = clamp(z.y, -200, WORLD.h + 200);
+    }
+
+    z.attackCooldown -= dt;
+    if (d < stopDist + 4 && z.attackCooldown <= 0 && !p.dead) {
+      let dmg;
+      if (z.tank) dmg = 20 + wave * 2.5;
+      else if (z.brute) dmg = 15 + wave * 2;
+      else if (z.flying) dmg = 6 + wave * 1;
+      else if (z.crawler) dmg = 5 + wave * 0.8;
+      else dmg = 8 + wave * 1;
+      if (p.armor > 0) {
+        const absorbed = Math.min(p.armor, dmg * 0.6);
+        p.armor -= absorbed; dmg -= absorbed;
+      }
+      p.hp -= dmg;
+      p.hitFlash = 0.2;
+      z.attackCooldown = 1.0;
+
+      if (p.hp <= 0) {
+        p.hp = 0; p.dead = true; gameState = 'gameover';
+        playDeath();
+      }
+    }
+
+    if (z.hitFlash > 0) z.hitFlash -= dt;
+  }
+}
+
+// ---------- Волны ----------
+function updateWaves(dt) {
+  if (gameState !== 'playing') return;
+  if (wave === 0) {
+    waveTimer -= dt;
+    if (waveTimer <= 0) { startWave(1); waveTimer = 0; }
+    return;
+  }
+  if (waveZombiesLeft > 0) {
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      if (zombies.length < 10) {
+        let type = 'normal';
+        const r = Math.random();
+        if (wave >= 4 && r < 0.08) type = 'tank';
+        else if (wave >= 3 && r < 0.23) type = 'brute';
+        else if (wave >= 2 && r < 0.48) type = 'flying';
+        else if (wave >= 1 && r < 0.65) type = 'crawler';
+        spawnZombie(type);
+      }
+      spawnTimer = Math.max(0.3, 0.9 - wave * 0.05);
+    }
+  }
+  if (waveZombiesLeft <= 0 && waveZombiesAlive <= 0) {
+    waveTimer -= dt;
+    if (waveTimer <= 0) { startWave(wave + 1); waveTimer = 1.5; }
+  }
+}
+
+// ---------- Камера ----------
+function updateCamera(dt) {
+  const k = 1 - Math.pow(0.001, dt);
+  cam.x += (player.x - cam.x) * k;
+  cam.y += (player.y - cam.y) * k;
+  cam.x = clamp(cam.x, W/2, WORLD.w - W/2);
+  cam.y = clamp(cam.y, H/2, WORLD.h - H/2);
+}
+
+// ---------- Текстуры ----------
+const grassPattern = (function(){
+  const size = 128;
+  const gc = document.createElement('canvas');
+  gc.width = size; gc.height = size;
+  const g = gc.getContext('2d');
+  g.fillStyle = '#1e3a1a';
+  g.fillRect(0, 0, size, size);
+  for (let i = 0; i < 200; i++) {
+    const x = Math.random() * size, y = Math.random() * size;
+    const r = Math.random() * 2 + 0.5;
+    const shade = Math.random();
+    if (shade < 0.4) g.fillStyle = 'rgba(40,80,30,0.6)';
+    else if (shade < 0.75) g.fillStyle = 'rgba(50,95,40,0.5)';
+    else g.fillStyle = 'rgba(30,60,25,0.7)';
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  for (let i = 0; i < 300; i++) {
+    const x = Math.random() * size, y = Math.random() * size;
+    const len = Math.random() * 4 + 1;
+    const ang = -Math.PI / 2 + (Math.random() - 0.5) * 0.8;
+    const bright = Math.random();
+    g.strokeStyle = bright < 0.3 ? 'rgba(90,140,60,0.7)' :
+                    bright < 0.6 ? 'rgba(60,110,45,0.8)' : 'rgba(40,80,30,0.9)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, y);
+    g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); g.stroke();
+  }
+  return ctx.createPattern(gc, 'repeat');
+})();
+
+const roofPattern = (function(){
+  const size = 64;
+  const rc = document.createElement('canvas');
+  rc.width = size; rc.height = size;
+  const g = rc.getContext('2d');
+  g.fillStyle = '#6a1a0e';
+  g.fillRect(0, 0, size, size);
+  const rowH = 8;
+  for (let y = 0; y < size; y += rowH) {
+    g.fillStyle = 'rgba(30, 5, 0, 0.8)';
+    g.fillRect(0, y, size, 1);
+    if (y + 1 < size) {
+      g.fillStyle = 'rgba(160, 60, 30, 0.5)';
+      g.fillRect(0, y + 1, size, 1);
+    }
+  }
+  for (let row = 0; row * rowH < size; row++) {
+    const y0 = row * rowH;
+    const offset = (row % 2) * 10;
+    for (let x = offset; x < size; x += 20) {
+      g.fillStyle = 'rgba(30, 5, 0, 0.7)';
+      g.fillRect(x, y0, 1, rowH);
+    }
+  }
+  return ctx.createPattern(rc, 'repeat');
+})();
+
+const fencePattern = (function(){
+  const w = 32, h = 60;
+  const fc = document.createElement('canvas');
+  fc.width = w; fc.height = h;
+  const g = fc.getContext('2d');
+  g.fillStyle = '#1a1a1a';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#6a4a2a';
+  g.fillRect(0, 4, 24, h - 8);
+  g.fillStyle = '#8a6a3a';
+  g.fillRect(0, 4, 24, 8);
+  g.fillStyle = '#3a2a1a';
+  g.fillRect(0, h - 12, 24, 8);
+  g.fillStyle = 'rgba(30, 20, 10, 0.5)';
+  g.fillRect(8, 12, 1, h - 24);
+  return ctx.createPattern(fc, 'repeat');
+})();
+
+const brickPattern = (function(){
+  const w = 64, h = 64;
+  const bc = document.createElement('canvas');
+  bc.width = w; bc.height = h;
+  const g = bc.getContext('2d');
+  g.fillStyle = '#3a3a3e';
+  g.fillRect(0, 0, w, h);
+  const brickH = 16;
+  const brickW = 30;
+  for (let row = 0; row < 4; row++) {
+    const y0 = row * brickH;
+    const offset = (row % 2) * (brickW / 2);
+    for (let x = -brickW; x < w + brickW; x += brickW + 2) {
+      const bx = x + offset;
+      g.fillStyle = '#8a8a90';
+      g.fillRect(bx + 1, y0 + 1, brickW - 1, brickH - 2);
+      g.fillStyle = '#a8a8ae';
+      g.fillRect(bx + 1, y0 + 1, brickW - 1, 2);
+      g.fillStyle = '#5a5a60';
+      g.fillRect(bx + 1, y0 + brickH - 3, brickW - 1, 2);
+      if (Math.random() < 0.15) {
+        g.fillStyle = 'rgba(30, 30, 35, 0.7)';
+        g.fillRect(bx + brickW * 0.4, y0 + 4, 1, brickH - 8);
+      }
+    }
+  }
+  return ctx.createPattern(bc, 'repeat');
+})();
+
+// ---------- "Фото" зомби для меню (off-screen, генерируется один раз) ----------
+const zombiePhoto = (function(){
+  const size = 512;
+  const zc = document.createElement('canvas');
+  zc.width = size; zc.height = size;
+  const g = zc.getContext('2d');
+
+  // Тёмный фон
+  g.fillStyle = '#0a0a12';
+  g.fillRect(0, 0, size, size);
+
+  // Лёгкое свечение позади головы
+  g.fillStyle = 'rgba(40, 60, 30, 0.5)';
+  g.beginPath();
+  g.arc(size / 2, size / 2, size * 0.45, 0, Math.PI * 2);
+  g.fill();
+
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // Плечи (тёмная куртка)
+  g.fillStyle = '#2a1e14';
+  g.beginPath();
+  g.ellipse(cx, size * 0.85, size * 0.4, size * 0.25, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Шея
+  g.fillStyle = '#5a6b4a';
+  g.fillRect(cx - 40, cy + 100, 80, 100);
+
+  // Голова (эллипс)
+  g.fillStyle = '#6a7a5a';
+  g.beginPath();
+  g.ellipse(cx, cy, 130, 160, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Тени на лице (впадины)
+  g.fillStyle = 'rgba(30, 40, 20, 0.6)';
+  g.beginPath();
+  g.ellipse(cx - 55, cy - 30, 35, 45, 0, 0, Math.PI * 2);
+  g.ellipse(cx + 55, cy - 30, 35, 45, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Глаза (белые с красным)
+  g.fillStyle = '#ffffff';
+  g.beginPath();
+  g.ellipse(cx - 55, cy - 30, 25, 30, 0, 0, Math.PI * 2);
+  g.ellipse(cx + 55, cy - 30, 25, 30, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Зрачки
+  g.fillStyle = '#cc0000';
+  g.beginPath();
+  g.arc(cx - 55, cy - 30, 12, 0, Math.PI * 2);
+  g.arc(cx + 55, cy - 30, 12, 0, Math.PI * 2);
+  g.fill();
+
+  // Зрачок-точка (тёмная)
+  g.fillStyle = '#000000';
+  g.beginPath();
+  g.arc(cx - 55, cy - 30, 5, 0, Math.PI * 2);
+  g.arc(cx + 55, cy - 30, 5, 0, Math.PI * 2);
+  g.fill();
+
+  // Кровь под глазами
+  g.fillStyle = 'rgba(120, 10, 10, 0.7)';
+  g.beginPath();
+  g.ellipse(cx - 55, cy + 5, 8, 18, 0, 0, Math.PI * 2);
+  g.ellipse(cx + 55, cy + 15, 6, 22, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Нос (тёмные ноздри)
+  g.fillStyle = 'rgba(30, 40, 20, 0.8)';
+  g.beginPath();
+  g.ellipse(cx, cy + 30, 15, 10, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#1a1a1a';
+  g.beginPath();
+  g.arc(cx - 6, cy + 32, 3, 0, Math.PI * 2);
+  g.arc(cx + 6, cy + 32, 3, 0, Math.PI * 2);
+  g.fill();
+
+  // Рот (открытый, с зубами)
+  g.fillStyle = '#1a0a0a';
+  g.beginPath();
+  g.ellipse(cx, cy + 95, 65, 40, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Зубы (белые прямоугольники)
+  g.fillStyle = '#e0d8c0';
+  for (let i = 0; i < 6; i++) {
+    g.fillRect(cx - 50 + i * 18, cy + 62, 12, 20);
+    g.fillRect(cx - 50 + i * 18, cy + 110, 12, 16);
+  }
+
+  // Кровь у рта
+  g.fillStyle = 'rgba(140, 10, 10, 0.8)';
+  g.beginPath();
+  g.ellipse(cx - 30, cy + 130, 12, 22, 0, 0, Math.PI * 2);
+  g.ellipse(cx + 20, cy + 140, 8, 18, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Шрамы
+  g.strokeStyle = '#3a2a1a';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(cx - 100, cy - 80);
+  g.lineTo(cx - 70, cy - 60);
+  g.moveTo(cx + 90, cy - 70);
+  g.lineTo(cx + 110, cy - 50);
+  g.stroke();
+
+  // Волосы (тёмные полосы сверху)
+  g.fillStyle = '#1a1410';
+  g.beginPath();
+  g.ellipse(cx, cy - 160, 130, 50, 0, 0, Math.PI * 2);
+  g.fill();
+  for (let i = 0; i < 8; i++) {
+    g.fillRect(cx - 110 + i * 30, cy - 200, 15, 40);
+  }
+
+  // Пятна на лице (гниение)
+  g.fillStyle = 'rgba(60, 40, 30, 0.6)';
+  g.beginPath();
+  g.arc(cx - 90, cy + 30, 15, 0, Math.PI * 2);
+  g.arc(cx + 80, cy + 60, 20, 0, Math.PI * 2);
+  g.arc(cx - 60, cy - 90, 10, 0, Math.PI * 2);
+  g.fill();
+
+  return zc;
+})();
+
+// ---------- Отрисовка ----------
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  if (gameState === 'menu') { drawMenu(); return; }
+
+  const camX = cam.x - W/2;
+  const camY = cam.y - H/2;
+
+  ctx.translate(-camX, -camY);
+  drawWorld(camX, camY);
+  ctx.translate(camX, camY);
+
+  drawHUD();
+}
+
+function drawWorld(camX, camY) {
+  const left = camX - 50;
+  const top = camY - 50;
+  const right = camX + W + 50;
+  const bottom = camY + H + 50;
+
+  ctx.fillStyle = grassPattern;
+  ctx.fillRect(left, top, right - left, bottom - top);
+
+  for (let i = 0; i < bloodPools.length; i++) {
+    const p = bloodPools[i];
+    if (p.x < left || p.x > right || p.y < top || p.y > bottom) continue;
+    ctx.fillStyle = 'rgba(80, 8, 10, 0.85)';
+    ctx.beginPath();
+    if (p.shape && p.shape.length > 0) {
+      ctx.moveTo(p.x + p.shape[0].x, p.y + p.shape[0].y);
+      for (let k = 1; k < p.shape.length; k++) {
+        ctx.lineTo(p.x + p.shape[k].x, p.y + p.shape[k].y);
+      }
+      ctx.closePath();
+    } else {
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  for (let i = 0; i < decor.length; i++) {
+    const d = decor[i];
+    if (d.type === 'house') {
+      if (d.x + d.w < left || d.x > right || d.y + d.h < top || d.y > bottom) continue;
+      drawHouse(d);
+    } else if (d.type === 'car') {
+      if (d.x < left - 50 || d.x > right + 50 || d.y < top - 50 || d.y > bottom + 50) continue;
+      drawCar(d);
+    } else if (d.type === 'soldier') {
+      if (d.x < left - 50 || d.x > right + 50 || d.y < top - 50 || d.y > bottom + 50) continue;
+      drawSoldierCorpse(d);
+    } else if (d.type === 'tree') {
+      if (d.x < left - 60 || d.x > right + 60 || d.y < top - 60 || d.y > bottom + 60) continue;
+      drawTree(d);
+    } else if (d.type === 'pond') {
+      if (d.x + d.r + 40 < left || d.x - d.r - 40 > right || d.y + d.r + 40 < top || d.y - d.r - 40 > bottom) continue;
+      drawPond(d);
+    } else if (d.type === 'flowerbed') {
+      if (d.x + d.w < left || d.x - d.w > right || d.y + d.h < top || d.y - d.h > bottom) continue;
+      drawFlowerbed(d);
+    }
+  }
+
+  drawPerimeterFence(left, top, right, bottom);
+
+  for (let i = 0; i < walls.length; i++) {
+    const w = walls[i];
+    if (w.x + w.w < left || w.x > right || w.y + w.h < top || w.y > bottom) continue;
+    ctx.fillStyle = brickPattern;
+    ctx.fillRect(w.x, w.y, w.w, w.h);
+  }
+
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    if (p.x < left || p.x > right || p.y < top || p.y > bottom) continue;
+    if (p.type === 'medkit') {
+      ctx.fillStyle = '#f0f0f0';
+      ctx.fillRect(p.x - 12, p.y - 12, 24, 24);
+      ctx.fillStyle = '#d22';
+      ctx.fillRect(p.x - 2, p.y - 8, 4, 16);
+      ctx.fillRect(p.x - 8, p.y - 2, 16, 4);
+    } else if (p.type === 'armor') {
+      ctx.fillStyle = '#2f6a2f';
+      ctx.fillRect(p.x - 11, p.y - 13, 22, 26);
+      ctx.fillStyle = '#1f4a1f';
+      ctx.fillRect(p.x - 5, p.y - 6, 10, 14);
+    } else {
+      ctx.fillStyle = '#ff2244';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 14); ctx.lineTo(p.x + 10, p.y);
+      ctx.lineTo(p.x, p.y + 14); ctx.lineTo(p.x - 10, p.y);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    if (p.x < left || p.x > right || p.y < top || p.y > bottom) continue;
+    const alpha = clamp(p.life / p.maxLife, 0, 1);
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  for (let i = 0; i < bloodDrops.length; i++) {
+    const d = bloodDrops[i];
+    if (d.x < left || d.x > right || d.y < top || d.y > bottom) continue;
+    const alpha = clamp(d.life / d.maxLife, 0, 1);
+    ctx.fillStyle = `rgba(180, 12, 16, ${0.85 * alpha})`;
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < flames.length; i++) {
+    const f = flames[i];
+    if (f.x < left || f.x > right || f.y < top || f.y > bottom) continue;
+    const alpha = clamp(f.life / f.maxLife, 0, 1);
+    ctx.fillStyle = `rgba(255, 150, 30, ${0.8 * alpha})`;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255, 230, 100, ${0.9 * alpha})`;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.size * 0.5 * alpha, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < fireballs.length; i++) {
+    const f = fireballs[i];
+    if (f.x < left || f.x > right || f.y < top || f.y > bottom) continue;
+    ctx.fillStyle = 'rgba(255, 120, 30, 0.85)';
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 240, 150, 0.95)';
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.r * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i];
+    if (b.x < left || b.x > right || b.y < top || b.y > bottom) continue;
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < zombies.length; i++) {
+    const z = zombies[i];
+    if (z.flying) continue;
+    if (z.x < left - 40 || z.x > right + 40 || z.y < top - 40 || z.y > bottom + 40) continue;
+    drawZombie(z);
+  }
+  for (let i = 0; i < zombies.length; i++) {
+    const z = zombies[i];
+    if (!z.flying) continue;
+    if (z.x < left - 50 || z.x > right + 50 || z.y < top - 50 || z.y > bottom + 50) continue;
+    drawZombie(z);
+  }
+
+  if (!player.dead) drawPlayer();
+}
+
+// ---------- Пруд ----------
+function drawPond(d) {
+  const cx = d.x, cy = d.y, R = d.r;
+
+  ctx.fillStyle = '#6a5a3a';
+  ctx.beginPath();
+  ctx.arc(cx, cy, R + 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#8a7a52';
+  ctx.beginPath();
+  ctx.arc(cx, cy, R + 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (d.shape && d.shape.length > 0) {
+    ctx.fillStyle = '#1a4a6a';
+    ctx.beginPath();
+    ctx.moveTo(cx + d.shape[0].x, cy + d.shape[0].y);
+    for (let i = 1; i < d.shape.length; i++) {
+      ctx.lineTo(cx + d.shape[i].x, cy + d.shape[i].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#1a4a6a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = 'rgba(120, 180, 220, 0.4)';
+  ctx.beginPath();
+  ctx.ellipse(cx - R * 0.3, cy - R * 0.25, R * 0.4, R * 0.15, 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx + R * 0.2, cy + R * 0.15, R * 0.25, R * 0.1, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(10, 30, 50, 0.5)';
+  ctx.beginPath();
+  ctx.ellipse(cx + R * 0.1, cy - R * 0.15, R * 0.25, R * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (d.reeds) {
+    for (let i = 0; i < d.reeds.length; i++) {
+      const r = d.reeds[i];
+      const rx = cx + r.rx;
+      const ry = cy + r.ry;
+      ctx.strokeStyle = '#3a5a1e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx + r.lean, ry - r.height);
+      ctx.stroke();
+      ctx.strokeStyle = '#5a4a2a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(rx + r.lean, ry - r.height);
+      ctx.lineTo(rx + r.lean - 3, ry - r.height - 8);
+      ctx.moveTo(rx + r.lean, ry - r.height);
+      ctx.lineTo(rx + r.lean + 2, ry - r.height - 9);
+      ctx.stroke();
+    }
+  }
+}
+
+// ---------- Клумба ----------
+function drawFlowerbed(d) {
+  const cx = d.x, cy = d.y, w = d.w, h = d.h;
+  const x0 = cx - w / 2, y0 = cy - h / 2;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(x0 + 3, y0 + 4, w, h);
+
+  ctx.fillStyle = '#4a3a2a';
+  ctx.fillRect(x0, y0, w, h);
+
+  ctx.fillStyle = '#2a1e12';
+  ctx.fillRect(x0 + 4, y0 + 4, w - 8, h - 8);
+
+  if (d.flowers) {
+    for (let i = 0; i < d.flowers.length; i++) {
+      const f = d.flowers[i];
+      const fx = cx + f.ox;
+      const fy = cy + f.oy;
+      ctx.strokeStyle = '#3a7a1e';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx, fy + 4);
+      ctx.stroke();
+      ctx.fillStyle = f.color;
+      const petalR = 3;
+      ctx.beginPath();
+      ctx.arc(fx - 3, fy, petalR, 0, Math.PI * 2);
+      ctx.arc(fx + 3, fy, petalR, 0, Math.PI * 2);
+      ctx.arc(fx, fy - 3, petalR, 0, Math.PI * 2);
+      ctx.arc(fx, fy + 3, petalR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffdd44';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+// ---------- Забор ----------
+function drawPerimeterFence(left, top, right, bottom) {
+  const T = WALL_T;
+  if (top < T) {
+    const x0 = Math.max(0, left);
+    const x1 = Math.min(WORLD.w, right);
+    if (x1 > x0) {
+      ctx.fillStyle = fencePattern;
+      ctx.fillRect(x0, 0, x1 - x0, T);
+    }
+  }
+  if (bottom > WORLD.h - T) {
+    const x0 = Math.max(0, left);
+    const x1 = Math.min(WORLD.w, right);
+    if (x1 > x0) {
+      ctx.fillStyle = fencePattern;
+      ctx.fillRect(x0, WORLD.h - T, x1 - x0, T);
+    }
+  }
+  if (left < T) {
+    const y0 = Math.max(0, top);
+    const y1 = Math.min(WORLD.h, bottom);
+    if (y1 > y0) {
+      ctx.fillStyle = fencePattern;
+      ctx.fillRect(0, y0, T, y1 - y0);
+    }
+  }
+  if (right > WORLD.w - T) {
+    const y0 = Math.max(0, top);
+    const y1 = Math.min(WORLD.h, bottom);
+    if (y1 > y0) {
+      ctx.fillStyle = fencePattern;
+      ctx.fillRect(WORLD.w - T, y0, T, y1 - y0);
+    }
+  }
+}
+
+// ---------- Дом ----------
+function drawHouse(d) {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(d.x + 5, d.y + 6, d.w, d.h);
+  ctx.fillStyle = '#3a2a1e';
+  ctx.fillRect(d.x, d.y, d.w, d.h);
+  const rx = d.x + 6, ry = d.y + 6, rw = d.w - 12, rh = d.h - 12;
+  ctx.fillStyle = roofPattern;
+  ctx.fillRect(rx, ry, rw, rh);
+  ctx.strokeStyle = 'rgba(200, 80, 40, 0.7)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(rx, ry + rh / 2);
+  ctx.lineTo(rx + rw, ry + rh / 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(20, 5, 0, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(rx, ry);
+  ctx.lineTo(rx + rw / 2, ry + rh / 2);
+  ctx.lineTo(rx + rw, ry);
+  ctx.moveTo(rx, ry + rh);
+  ctx.lineTo(rx + rw / 2, ry + rh / 2);
+  ctx.lineTo(rx + rw, ry + rh);
+  ctx.stroke();
+  const winSize = 14;
+  const wins = [
+    {x: rx + 10, y: ry + 10},
+    {x: rx + rw - winSize - 10, y: ry + 10},
+    {x: rx + 10, y: ry + rh - winSize - 10},
+    {x: rx + rw - winSize - 10, y: ry + rh - winSize - 10},
+  ];
+  for (let i = 0; i < wins.length; i++) {
+    const w = wins[i];
+    ctx.fillStyle = '#1a0a04';
+    ctx.fillRect(w.x, w.y, winSize, winSize);
+    ctx.fillStyle = '#ff8818';
+    ctx.fillRect(w.x + 2, w.y + 2, winSize - 4, winSize - 4);
+    ctx.fillStyle = '#ffdd66';
+    ctx.fillRect(w.x + 4, w.y + 4, winSize - 8, winSize - 8);
+  }
+}
+
+// ---------- Машина ----------
+function drawCar(d) {
+  const cx = d.x, cy = d.y;
+  const w = 74, h = 38;
+  const x0 = cx - w / 2;
+  const y0 = cy - h / 2;
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.fillRect(x0 + 3, y0 + 4, w, h);
+
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fillRect(x0 + 10, y0 - 5, 16, 6);
+  ctx.fillRect(x0 + 10, y0 + h - 1, 16, 6);
+  ctx.fillRect(x0 + w - 26, y0 - 5, 16, 6);
+  ctx.fillRect(x0 + w - 26, y0 + h - 1, 16, 6);
+
+  ctx.fillStyle = '#3a3a3a';
+  for (let i = 0; i < 4; i++) {
+    const tx = x0 + 12 + i * 4;
+    ctx.fillRect(tx, y0 - 4, 1, 4);
+    ctx.fillRect(tx, y0 + h, 1, 4);
+    const fx = x0 + w - 24 + i * 4;
+    ctx.fillRect(fx, y0 - 4, 1, 4);
+    ctx.fillRect(fx, y0 + h, 1, 4);
+  }
+
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillRect(x0 + 11, y0 - 5, 14, 1);
+  ctx.fillRect(x0 + 11, y0 + h - 1, 14, 1);
+  ctx.fillRect(x0 + w - 25, y0 - 5, 14, 1);
+  ctx.fillRect(x0 + w - 25, y0 + h - 1, 14, 1);
+
+  ctx.fillStyle = '#8a2a2a';
+  ctx.fillRect(x0, y0, w, h);
+  ctx.fillStyle = '#5a1a1a';
+  ctx.fillRect(x0, y0 + h - 8, w, 8);
+  ctx.fillStyle = '#aa3a3a';
+  ctx.fillRect(x0 + 2, y0 + 2, 22, 8);
+  ctx.fillStyle = '#6a1a1a';
+  ctx.fillRect(x0 + 24, y0 + 4, 26, h - 8);
+
+  ctx.fillStyle = '#2a4a5a';
+  ctx.fillRect(x0 + w - 14, y0 + 6, 12, h - 12);
+  ctx.strokeStyle = 'rgba(200, 220, 240, 0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x0 + w - 10, y0 + 8);
+  ctx.lineTo(x0 + w - 6, y0 + h / 2);
+  ctx.lineTo(x0 + w - 10, y0 + h - 8);
+  ctx.stroke();
+
+  ctx.fillStyle = '#1a3a4a';
+  ctx.fillRect(x0 + 12, y0 + 6, 10, h - 12);
+
+  ctx.fillStyle = '#ffe066';
+  ctx.beginPath();
+  ctx.arc(x0 + w - 4, y0 + 6, 3, 0, Math.PI * 2);
+  ctx.arc(x0 + w - 4, y0 + h - 6, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.beginPath();
+  ctx.arc(x0 + w - 4, y0 + 6, 1.5, 0, Math.PI * 2);
+  ctx.arc(x0 + w - 4, y0 + h - 6, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#aa1a1a';
+  ctx.beginPath();
+  ctx.arc(x0 + 3, y0 + 6, 2.5, 0, Math.PI * 2);
+  ctx.arc(x0 + 3, y0 + h - 6, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(x0 + w - 2, y0 + 4, 4, h - 8);
+
+  ctx.fillStyle = '#3a1a1a';
+  ctx.fillRect(x0 + w - 18, y0 - 2, 5, 2);
+  ctx.fillRect(x0 + w - 18, y0 + h, 5, 2);
+
+  ctx.fillStyle = '#e0e0e0';
+  ctx.fillRect(x0 + w - 3, y0 + h / 2 - 3, 3, 6);
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(x0 + w - 2, y0 + h / 2 - 2, 1, 1);
+  ctx.fillRect(x0 + w - 2, y0 + h / 2, 1, 2);
+
+  ctx.fillStyle = 'rgba(90, 50, 20, 0.7)';
+  ctx.beginPath();
+  ctx.arc(x0 + 18, y0 + 10, 3, 0, Math.PI * 2);
+  ctx.arc(x0 + 30, y0 + h - 10, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSoldierCorpse(d) {
+  ctx.fillStyle = 'rgba(60, 8, 10, 0.75)';
+  ctx.beginPath(); ctx.ellipse(d.x, d.y + 10, 36, 18, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2a3a1a';
+  ctx.beginPath();
+  ctx.ellipse(d.x - 22, d.y - 10, 10, 5, 0, 0, Math.PI * 2);
+  ctx.ellipse(d.x - 22, d.y + 10, 10, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3a4a2a';
+  ctx.beginPath(); ctx.ellipse(d.x, d.y, 20, 12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e0b890';
+  ctx.beginPath(); ctx.arc(d.x + 22, d.y, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2a3a1a';
+  ctx.beginPath(); ctx.arc(d.x + 22, d.y, 10, Math.PI * 0.85, Math.PI * 1.15); ctx.fill();
+}
+
+function drawTree(d) {
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(d.x + 4, d.y + 4, 26, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#4a2e1a';
+  ctx.fillRect(d.x - 5, d.y - 5, 10, 10);
+  ctx.fillStyle = '#2a5a1e';
+  ctx.beginPath(); ctx.arc(d.x, d.y - 8, 22, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#3a6a2a';
+  ctx.beginPath(); ctx.arc(d.x - 10, d.y - 14, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#4a7a35';
+  ctx.beginPath(); ctx.arc(d.x + 10, d.y - 14, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(120, 180, 90, 0.4)';
+  ctx.beginPath(); ctx.arc(d.x - 5, d.y - 20, 10, 0, Math.PI * 2); ctx.fill();
+}
+
+// ---------- Зомби (5 типов) ----------
+function drawZombie(z) {
+  const ang = Math.atan2(player.y - z.y, player.x - z.x);
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  const phase = z.walkPhase || 0;
+  const sway = Math.sin(phase) * (z.flying ? 2.5 : (z.tank ? 1.5 : (z.brute ? 2.0 : 1.5)));
+  const swayX = -sin * sway;
+  const swayY = cos * sway;
+
+  // Тень
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  if (z.flying) {
+    ctx.beginPath();
+    ctx.ellipse(z.x + 6, z.y + 14, z.r * 0.7, z.r * 0.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (z.tank) {
+    ctx.beginPath();
+    ctx.ellipse(z.x + 4, z.y + 6, z.r + 4, z.r + 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (z.brute) {
+    ctx.beginPath();
+    ctx.ellipse(z.x + 3, z.y + 4, z.r + 3, z.r, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(z.x + 2, z.y + 3, z.r + 2, z.r, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Крылья летающего
+  if (z.flying) {
+    const wingFlap = Math.sin(phase * 2) * 8;
+    ctx.fillStyle = 'rgba(80, 60, 100, 0.85)';
+    ctx.beginPath();
+    ctx.ellipse(z.x - sin * (z.r + 8), z.y + cos * (z.r + 8),
+                10, z.r * 1.2 + wingFlap * 0.4, ang + Math.PI / 2 + 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(z.x + sin * (z.r + 8), z.y - cos * (z.r + 8),
+                10, z.r * 1.2 - wingFlap * 0.4, ang - Math.PI / 2 - 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(120, 100, 140, 0.6)';
+    ctx.beginPath();
+    ctx.ellipse(z.x - sin * (z.r + 10), z.y + cos * (z.r + 10),
+                6, z.r * 0.8 + wingFlap * 0.3, ang + Math.PI / 2 + 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(z.x + sin * (z.r + 10), z.y - cos * (z.r + 10),
+                6, z.r * 0.8 - wingFlap * 0.3, ang - Math.PI / 2 - 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Тело
+  let bodyColor;
+  if (z.hitFlash > 0) bodyColor = '#ffaaaa';
+  else if (z.burning > 0) bodyColor = '#c87020';
+  else if (z.flying) bodyColor = '#7a5a8a';
+  else if (z.tank) bodyColor = '#2a3a1a';
+  else if (z.brute) bodyColor = '#4a3a2a';
+  else if (z.crawler) bodyColor = '#4a5a3a';
+  else bodyColor = '#5a6b4a';
+
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.arc(z.x + swayX, z.y + swayY, z.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Броня танка (тяжёлая накладка)
+  if (z.tank) {
+    ctx.fillStyle = 'rgba(20, 30, 20, 0.9)';
+    ctx.beginPath();
+    ctx.arc(z.x + swayX + cos * z.r * 0.15, z.y + swayY + sin * z.r * 0.15, z.r * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    // Заклёпки
+    ctx.fillStyle = '#5a5a5a';
+    ctx.beginPath();
+    ctx.arc(z.x + swayX + cos * z.r * 0.15 - sin * z.r * 0.5, z.y + swayY + sin * z.r * 0.15 + cos * z.r * 0.5, 2, 0, Math.PI * 2);
+    ctx.arc(z.x + swayX + cos * z.r * 0.15 + sin * z.r * 0.5, z.y + swayY + sin * z.r * 0.15 - cos * z.r * 0.5, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // У ползуна — низкий, «распластанный» вид (тень + тело снизу)
+  if (z.crawler) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(z.x, z.y + z.r * 0.6, z.r * 1.2, z.r * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Руки
+  const armSwing = Math.sin(phase) * (z.brute ? 3 : 4);
+  const armBaseX = z.x + cos * z.r * 0.3;
+  const armBaseY = z.y + sin * z.r * 0.3;
+  const armLen = z.r * (z.flying ? 1.0 : 1.15);
+  const fwdX = cos, fwdY = sin;
+  const sideX = -sin, sideY = cos;
+
+  const lHandX = armBaseX + fwdX * armLen + sideX * (-z.r * 0.55 + armSwing * 0.4);
+  const lHandY = armBaseY + fwdY * armLen + sideY * (-z.r * 0.55 + armSwing * 0.4);
+  const rHandX = armBaseX + fwdX * armLen + sideX * (z.r * 0.55 - armSwing * 0.4);
+  const rHandY = armBaseY + fwdY * armLen + sideY * (z.r * 0.55 - armSwing * 0.4);
+
+  let armColor;
+  if (z.hitFlash > 0) armColor = '#ffaaaa';
+  else if (z.flying) armColor = '#6a4a7a';
+  else if (z.tank) armColor = '#1a2a1a';
+  else if (z.brute) armColor = '#5a4a3a';
+  else if (z.crawler) armColor = '#5a6a4a';
+  else armColor = '#6a8a5a';
+
+  ctx.strokeStyle = armColor;
+  ctx.lineWidth = z.flying ? 4 : (z.tank ? 9 : (z.brute ? 7 : (z.crawler ? 4 : 5)));
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(armBaseX + sideX * (-z.r * 0.3), armBaseY + sideY * (-z.r * 0.3));
+  ctx.lineTo(lHandX, lHandY);
+  ctx.moveTo(armBaseX + sideX * (z.r * 0.3), armBaseY + sideY * (z.r * 0.3));
+  ctx.lineTo(rHandX, rHandY);
+  ctx.stroke();
+
+  let handColor;
+  if (z.flying) handColor = '#8a6a9a';
+  else if (z.tank) handColor = '#3a4a3a';
+  else if (z.brute) handColor = '#7a6a5a';
+  else if (z.crawler) handColor = '#7a8a6a';
+  else handColor = '#8aaa7a';
+  ctx.fillStyle = handColor;
+  const handSize = z.tank ? 7 : (z.brute ? 5 : 3.5);
+  ctx.beginPath();
+  ctx.arc(lHandX, lHandY, handSize, 0, Math.PI * 2);
+  ctx.arc(rHandX, rHandY, handSize, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Голова
+  const headX = z.x + cos * z.r * 0.4 + swayX * 0.5;
+  const headY = z.y + sin * z.r * 0.4 + swayY * 0.5;
+  let headColor;
+  if (z.flying) headColor = '#9a7aaa';
+  else if (z.tank) headColor = '#3a4a2a';
+  else if (z.brute) headColor = '#5a4a3a';
+  else if (z.crawler) headColor = '#6a7a5a';
+  else headColor = '#7a9a6a';
+  ctx.fillStyle = headColor;
+  ctx.beginPath();
+  ctx.arc(headX, headY, z.r * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Глаза
+  let eyeColor;
+  if (z.flying) eyeColor = '#ffaa00';
+  else if (z.tank) eyeColor = '#00ff00';
+  else if (z.brute) eyeColor = '#ffff00';
+  else if (z.crawler) eyeColor = '#ff6600';
+  else eyeColor = '#ff3333';
+  ctx.fillStyle = eyeColor;
+  const eyeFwd = z.r * 0.5;
+  const eyeSide = z.r * 0.25;
+  const eyeSize = z.tank ? 4 : (z.brute ? 3 : (z.crawler ? 2 : 2.5));
+  ctx.beginPath();
+  ctx.arc(headX + cos * eyeFwd - sin * eyeSide,
+          headY + sin * eyeFwd + cos * eyeSide, eyeSize, 0, Math.PI * 2);
+  ctx.arc(headX + cos * eyeFwd + sin * eyeSide,
+          headY + sin * eyeFwd - cos * eyeSide, eyeSize, 0, Math.PI * 2);
+  ctx.fill();
+
+  // У летающего — открытый рот при плевке
+  if (z.flying && z.spitting) {
+    ctx.fillStyle = '#ff6600';
+    ctx.beginPath();
+    ctx.arc(headX + cos * z.r * 0.5, headY + sin * z.r * 0.5, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // HP-полоска
+  if (z.hp < z.maxHp) {
+    const w = z.r * 2;
+    const hpRatio = clamp(z.hp / z.maxHp, 0, 1);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(z.x - w/2, z.y - z.r - 8, w, 3);
+    ctx.fillStyle = hpRatio > 0.5 ? '#44cc44' : hpRatio > 0.25 ? '#ccaa22' : '#cc3333';
+    ctx.fillRect(z.x - w/2, z.y - z.r - 8, w * hpRatio, 3);
+  }
+}
+
+// ---------- Игрок ----------
+function drawPlayer() {
+  const p = player;
+  const ang = Math.atan2(p.aimY, p.aimX);
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+
+  if (p.rageTime > 0) {
+    ctx.fillStyle = 'rgba(255, 50, 80, 0.35)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 3, 0, Math.PI * 2); ctx.fill();
+  }
+
+  if (p.burning > 0) {
+    ctx.fillStyle = 'rgba(255, 120, 30, 0.4)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(p.x + 2, p.y + 3, p.r + 2, p.r, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const walking = Math.sqrt(p.runDirX*p.runDirX + p.runDirY*p.runDirY) > 0.01 && !p.dead;
+  const phase = p.walkPhase;
+  const legSwing = walking ? Math.sin(phase) * 5 : 0;
+  const sway = walking ? Math.sin(phase) * 1.2 : 0;
+
+  ctx.fillStyle = '#2a2a2a';
+  ctx.beginPath();
+  ctx.arc(p.x + cos * (-4 - legSwing) - sin * (-p.r * 0.55),
+          p.y + sin * (-4 - legSwing) + cos * (-p.r * 0.55),
+          6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(p.x + cos * (-4 + legSwing) - sin * (p.r * 0.55),
+          p.y + sin * (-4 + legSwing) + cos * (p.r * 0.55),
+          6, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawCurrentWeapon(cos, sin);
+
+  const flash = p.hitFlash > 0;
+  ctx.fillStyle = flash ? '#c88' : '#3a4a5a';
+  ctx.beginPath();
+  ctx.arc(p.x - sin * sway, p.y + cos * sway, p.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  const headBob = walking ? Math.sin(phase * 2) * 1.2 : 0;
+  const headX = p.x + cos * p.r * 0.35 + sin * headBob;
+  const headY = p.y + sin * p.r * 0.35 - cos * headBob;
+  ctx.fillStyle = flash ? '#ffbbbb' : '#e0b890';
+  ctx.beginPath();
+  ctx.arc(headX, headY, p.r * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#2a2a2a';
+  ctx.beginPath();
+  ctx.arc(headX + cos * p.r * 0.25, headY + sin * p.r * 0.25, p.r * 0.38, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (p.spinTime > 0) {
+    const spinR = 80;
+    ctx.strokeStyle = 'rgba(200, 200, 255, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, spinR, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let k = 0; k < 4; k++) {
+      const na = p.spinAngle + k * Math.PI / 2;
+      const nx = p.x + Math.cos(na) * spinR;
+      const ny = p.y + Math.sin(na) * spinR;
+      const bladeX = p.x + Math.cos(na) * (spinR + 20);
+      const bladeY = p.y + Math.sin(na) * (spinR + 20);
+      ctx.strokeStyle = '#d0d0e0';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(bladeX, bladeY);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawCurrentWeapon(cos, sin) {
+  if (player.weapon === 'pistol') drawPistol(cos, sin);
+  else if (player.weapon === 'shotgun') drawShotgun(cos, sin);
+  else if (player.weapon === 'flamethrower') drawFlamethrower(cos, sin);
+  else drawRifle(cos, sin);
+}
+
+function drawRifle(cos, sin) {
+  const p = player;
+  const x1 = p.x + cos * p.r * 0.35;
+  const y1 = p.y + sin * p.r * 0.35;
+  const x2 = p.x + cos * (p.r * 0.7 + 22);
+  const y2 = p.y + sin * (p.r * 0.7 + 22);
+  ctx.strokeStyle = '#0f0f0f';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  if (player.flash > 0) {
+    const f = player.flash / 0.06;
+    ctx.fillStyle = `rgba(255, 230, 100, ${f})`;
+    ctx.beginPath();
+    ctx.arc(x2, y2, 7 * f, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+function drawPistol(cos, sin) {
+  const p = player;
+  const x1 = p.x + cos * p.r * 0.35;
+  const y1 = p.y + sin * p.r * 0.35;
+  const x2 = p.x + cos * (p.r * 0.6 + 10);
+  const y2 = p.y + sin * (p.r * 0.6 + 10);
+  ctx.strokeStyle = '#0f0f0f';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  if (player.flash > 0) {
+    const f = player.flash / 0.06;
+    ctx.fillStyle = `rgba(255, 220, 100, ${f})`;
+    ctx.beginPath();
+    ctx.arc(x2, y2, 5 * f, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+function drawShotgun(cos, sin) {
+  const p = player;
+  const x1 = p.x + cos * p.r * 0.35;
+  const y1 = p.y + sin * p.r * 0.35;
+  const x2 = p.x + cos * (p.r * 0.55 + 28);
+  const y2 = p.y + sin * (p.r * 0.55 + 28);
+  ctx.strokeStyle = '#0f0f0f';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  if (player.flash > 0) {
+    const f = player.flash / 0.06;
+    ctx.fillStyle = `rgba(255, 180, 60, ${f})`;
+    ctx.beginPath();
+    ctx.arc(x2, y2, 10 * f, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+function drawFlamethrower(cos, sin) {
+  const p = player;
+  const x1 = p.x + cos * p.r * 0.35;
+  const y1 = p.y + sin * p.r * 0.35;
+  const x2 = p.x + cos * (p.r * 0.6 + 20);
+  const y2 = p.y + sin * (p.r * 0.6 + 20);
+  ctx.strokeStyle = '#3a2a1a';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.fillStyle = '#aa2222';
+  ctx.beginPath();
+  ctx.arc(x1 - cos * 10, y1 - sin * 10, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1a1a1a';
+  ctx.beginPath();
+  ctx.arc(x2, y2, 4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// ---------- МЕНЮ с фото зомби ----------
+let menuButtons = {};
+function drawMenu() {
+  // Фон — "фото" зомби, растянутое на весь экран
+  const scale = Math.max(W / zombiePhoto.width, H / zombiePhoto.height);
+  const pw = zombiePhoto.width * scale;
+  const ph = zombiePhoto.height * scale;
+  const px = (W - pw) / 2;
+  const py = (H - ph) / 2;
+  ctx.drawImage(zombiePhoto, px, py, pw, ph);
+
+  // Тёмный полупрозрачный оверлей для читаемости текста
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+  ctx.fillRect(0, 0, W, H);
+
+  // Лёгкая красная виньетка по краям
+  ctx.fillStyle = 'rgba(60, 0, 0, 0.35)';
+  ctx.fillRect(0, 0, W, 40);
+  ctx.fillRect(0, H - 40, W, 40);
+  ctx.fillRect(0, 0, 40, H);
+  ctx.fillRect(W - 40, 0, 40, H);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ff4444';
+  ctx.font = `bold ${Math.min(56, W * 0.12)}px monospace`;
+  ctx.fillText('ЗОМБИ', W/2, H * 0.09);
+  ctx.fillStyle = '#ffaa44';
+  ctx.fillText('АРЕНА', W/2, H * 0.09 + Math.min(56, W * 0.12) * 0.9);
+
+  ctx.fillStyle = '#dddddd';
+  ctx.font = `bold ${Math.min(14, W * 0.03)}px monospace`;
+  ctx.fillText('Выбери локацию:', W/2, H * 0.25);
+
+  const keys = ['yard', 'maze', 'field'];
+  const btnW = Math.min(W - 60, 320);
+  const btnH = Math.min(66, H * 0.08);
+  const startY = H * 0.30;
+  const gap = btnH * 0.22;
+
+  menuButtons.locations = [];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const loc = LOCATIONS[k];
+    const x = W/2 - btnW/2;
+    const y = startY + i * (btnH + gap);
+    const selected = currentLocKey === k;
+
+    ctx.fillStyle = selected ? 'rgba(42, 74, 122, 0.9)' : 'rgba(40,40,50,0.85)';
+    ctx.fillRect(x, y, btnW, btnH);
+    ctx.strokeStyle = selected ? '#66aaff' : '#555566';
+    ctx.lineWidth = selected ? 3 : 2;
+    ctx.strokeRect(x, y, btnW, btnH);
+
+    ctx.fillStyle = selected ? '#ffffff' : '#cccccc';
+    ctx.font = `bold ${Math.min(17, W * 0.042)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(loc.name, W/2, y + btnH * 0.38);
+    ctx.fillStyle = selected ? '#bbddff' : '#888899';
+    ctx.font = `${Math.min(11, W * 0.027)}px monospace`;
+    ctx.fillText(loc.desc, W/2, y + btnH * 0.72);
+    menuButtons.locations.push({ key: k, x, y, w: btnW, h: btnH });
+  }
+
+  const playW = Math.min(W - 80, 260);
+  const playH = Math.min(60, H * 0.075);
+  const playX = W/2 - playW/2;
+  const playY = startY + keys.length * (btnH + gap) + 20;
+
+  ctx.fillStyle = '#2e8b3e';
+  ctx.fillRect(playX, playY, playW, playH);
+  ctx.strokeStyle = '#66dd66';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(playX, playY, playW, playH);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.min(22, W * 0.055)}px monospace`;
+  ctx.fillText('▶ ИГРАТЬ', W/2, playY + playH/2);
+  menuButtons.play = { x: playX, y: playY, w: playW, h: playH };
+
+  ctx.fillStyle = '#aaaaaa';
+  ctx.font = `${Math.min(11, W * 0.027)}px monospace`;
+  const helpY = playY + playH + 22;
+  ctx.fillText('Левая половина — движение', W/2, helpY);
+  ctx.fillText('Правая — прицел и стрельба', W/2, helpY + 15);
+
+  drawSoundButton();
+}
+
+// ---------- HUD ----------
+function drawHUD() {
+  const barW = Math.min(170, W * 0.42);
+  const barH = 14;
+  const x0 = 14;
+  let y0 = 14;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x0 - 4, y0 - 4, barW + 8, barH + 8);
+  ctx.fillStyle = '#331111';
+  ctx.fillRect(x0, y0, barW, barH);
+  const hpRatio = clamp(player.hp / player.maxHp, 0, 1);
+  ctx.fillStyle = hpRatio > 0.5 ? '#44dd44' : hpRatio > 0.25 ? '#ddcc22' : '#dd3333';
+  ctx.fillRect(x0, y0, barW * hpRatio, barH);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(`ЖИЗНЬ ${Math.ceil(player.hp)}`, x0 + 4, y0 + 1);
+
+  // Счётчик аптечек (рядом с HP)
+  const medText = `АПТЕЧКИ ${player.medkits}/${player.maxMedkits}`;
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 10px monospace';
+  ctx.fillStyle = player.medkits > 0 && player.hp < player.maxHp ? '#44ff88' : '#cccccc';
+  ctx.fillText(medText, x0 + barW + 16, y0 + 1);
+
+  y0 += barH + 6;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x0 - 4, y0 - 4, barW + 8, barH + 8);
+  ctx.fillStyle = '#112233';
+  ctx.fillRect(x0, y0, barW, barH);
+  const arRatio = clamp(player.armor / player.maxArmor, 0, 1);
+  ctx.fillStyle = '#66aaff';
+  ctx.fillRect(x0, y0, barW * arRatio, barH);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 11px monospace';
+  ctx.fillText(`БРОНЯ ${Math.ceil(player.armor)}`, x0 + 4, y0 + 1);
+
+  if (player.rageTime > 0) {
+    y0 += barH + 6;
+    const rageRatio = clamp(player.rageTime / player.maxRageTime, 0, 1);
+    ctx.fillStyle = '#ff3355';
+    ctx.fillRect(x0, y0, barW * rageRatio, barH);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`ЯРОСТЬ ${player.rageTime.toFixed(1)}`, x0 + 4, y0 + 1);
+  }
+
+  if (player.spinTime > 0) {
+    y0 += barH + 6;
+    const spinRatio = clamp(player.spinTime / player.maxSpinTime, 0, 1);
+    ctx.fillStyle = '#ffcc44';
+    ctx.fillRect(x0, y0, barW * spinRatio, barH);
+    ctx.fillStyle = '#000000';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`НОЖИ ${player.spinTime.toFixed(1)}`, x0 + 4, y0 + 1);
+  }
+
+  if (player.burning > 0) {
+    y0 += barH + 6;
+    ctx.fillStyle = '#ff6600';
+    ctx.fillRect(x0, y0, barW * 0.5, barH);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`ГОРИТ!`, x0 + 4, y0 + 1);
+  }
+
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 16px monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(`СЧЁТ ${score}`, W - 14, 12);
+
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillStyle = '#ffdd66';
+  const totalZombies = waveZombiesLeft + waveZombiesAlive;
+  ctx.fillText(`ВОЛНА ${wave}  |  Зомби: ${totalZombies}`, W / 2, 12);
+
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillStyle = fpsValue < 30 ? '#ff5555' : '#aaffaa';
+  ctx.fillText(`FPS ${fpsValue.toFixed(0)}`, W - 14, 34);
+
+  drawSoundButton();
+  drawWeaponButton();
+  drawSpinButton();
+  drawMedkitButton();
+
+  if (gameState === 'gameover') {
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 40px monospace';
+    ctx.fillStyle = '#ff3333';
+    ctx.fillText('ИГРА ОКОНЧЕНА', W / 2, H * 0.28);
+    ctx.font = 'bold 22px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`Счёт: ${score}`, W / 2, H * 0.40);
+    ctx.fillText(`Волна: ${wave}`, W / 2, H * 0.47);
+
+    const btnW = Math.min(220, W - 60);
+    const btnH = 54;
+    const btnX = W/2 - btnW/2;
+    const btnY = H * 0.60;
+
+    ctx.fillStyle = '#4a9eff';
+    ctx.fillRect(btnX, btnY, btnW, btnH);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(btnX, btnY, btnW, btnH);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('ЗАНОВО', W / 2, btnY + btnH / 2);
+    window._restartBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
+
+    const menuY = btnY + btnH + 14;
+    ctx.fillStyle = '#666677';
+    ctx.fillRect(btnX, menuY, btnW, btnH);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('В МЕНЮ', W / 2, menuY + btnH / 2);
+    window._menuBtn = { x: btnX, y: menuY, w: btnW, h: btnH };
+  } else {
+    window._restartBtn = null;
+    window._menuBtn = null;
+  }
+
+  drawJoystick(joy.move, '#4a9eff');
+  drawJoystick(joy.aim, '#ff6644');
+}
+
+function drawSoundButton() {
+  const size = 50;
+  const x = 12, y = 12;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = soundEnabled && !audioBlocked ? '#66cc66' : '#aa4444';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, size, size);
+  ctx.fillStyle = soundEnabled && !audioBlocked ? '#66cc66' : '#aa4444';
+  ctx.beginPath();
+  ctx.moveTo(x + 15, y + 21);
+  ctx.lineTo(x + 21, y + 21);
+  ctx.lineTo(x + 29, y + 13);
+  ctx.lineTo(x + 29, y + 37);
+  ctx.lineTo(x + 21, y + 29);
+  ctx.lineTo(x + 15, y + 29);
+  ctx.closePath();
+  ctx.fill();
+  if (soundEnabled && !audioBlocked) {
+    ctx.strokeStyle = '#66cc66';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x + 29, y + 25, 8, -Math.PI/3, Math.PI/3); ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#aa4444';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x + 31, y + 17);
+    ctx.lineTo(x + 41, y + 33);
+    ctx.moveTo(x + 41, y + 17);
+    ctx.lineTo(x + 31, y + 33);
+    ctx.stroke();
+  }
+  window._soundBtn = { x, y, w: size, h: size };
+}
+
+function drawWeaponButton() {
+  const size = 64;
+  const x = W - size - 12;
+  const y = H - size - 12;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = '#ccaa44';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, size, size);
+  const w = WEAPONS[player.weapon];
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(w.name.toUpperCase(), x + size/2, y + 4);
+  window._weaponBtn = { x, y, w: size, h: size };
+}
+
+function drawSpinButton() {
+  const size = 54;
+  const x = W - size - 12;
+  const y = H - size - 12 - 64 - 10;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = player.spinTime > 0 ? '#ffcc44' : '#aa8844';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, size, size);
+  ctx.fillStyle = player.spinTime > 0 ? '#ffcc44' : '#ffffff';
+  ctx.font = 'bold 9px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('НОЖИ', x + size/2, y + 4);
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2;
+    const cx = x + size/2;
+    const cy = y + size/2 + 6;
+    ctx.strokeStyle = '#d0d0e0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14);
+    ctx.stroke();
+  }
+  window._spinBtn = { x, y, w: size, h: size };
+}
+
+// Кнопка аптечки (слева под HP)
+function drawMedkitButton() {
+  const size = 54;
+  const x = 12;
+  const y = H - size - 12 - 64 - 10 - 54 - 10; // над кнопкой ножей (но слева)
+  // На самом деле кнопку ножей сделаем справа — аптечку слева снизу
+  const bx = 12;
+  const by = H - size - 12;
+  ctx.fillStyle = player.medkits > 0 ? 'rgba(30, 80, 40, 0.7)' : 'rgba(0,0,0,0.45)';
+  ctx.fillRect(bx, by, size, size);
+  ctx.strokeStyle = player.medkits > 0 ? '#44ff88' : '#666';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(bx, by, size, size);
+
+  // Иконка аптечки
+  ctx.fillStyle = player.medkits > 0 ? '#f0f0f0' : '#666';
+  ctx.fillRect(bx + size/2 - 10, by + size/2 - 10, 20, 20);
+  ctx.fillStyle = player.medkits > 0 ? '#d22' : '#666';
+  ctx.fillRect(bx + size/2 - 2, by + size/2 - 7, 4, 14);
+  ctx.fillRect(bx + size/2 - 7, by + size/2 - 2, 14, 4);
+
+  // Счётчик
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(`x${player.medkits}`, bx + size/2, by + 4);
+
+  window._medkitBtn = { x: bx, y: by, w: size, h: size };
+}
+
+function drawJoystick(j, color) {
+  if (!j.active) return;
+  ctx.globalAlpha = 0.35;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(j.baseX, j.baseY, j.maxR, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(j.baseX + j.dx * j.maxR, j.baseY + j.dy * j.maxR, 28, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Тач ----------
+function getTouchPos(t) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+}
+function updateJoystick(j, pos) {
+  const dx = pos.x - j.baseX;
+  const dy = pos.y - j.baseY;
+  const len = Math.sqrt(dx*dx + dy*dy);
+  if (len > j.maxR) { j.dx = dx / len; j.dy = dy / len; }
+  else { j.dx = dx / j.maxR; j.dy = dy / j.maxR; }
+}
+function pointInBtn(p, b) {
+  return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+}
+function cycleWeapon() {
+  const idx = WEAPON_ORDER.indexOf(player.weapon);
+  player.weapon = WEAPON_ORDER[(idx + 1) % WEAPON_ORDER.length];
+  playWeaponSwitch();
+}
+function activateSpin() {
+  if (player.spinTime > 0) return;
+  player.spinTime = player.maxSpinTime;
+  player.spinAngle = 0;
+  player.spinDamageCooldown = 0;
+  playSpinStart();
+}
+
+function onTouchStart(e) {
+  e.preventDefault();
+  initAudio();
+  if (audioCtx && audioCtx.state === 'suspended') {
+    try { audioCtx.resume(); } catch(e){}
+  }
+
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    const p = getTouchPos(t);
+
+    if (window._soundBtn && pointInBtn(p, window._soundBtn)) {
+      if (!audioBlocked) setSoundEnabled(!soundEnabled);
+      continue;
+    }
+    if (gameState === 'menu') {
+      if (menuButtons.locations) {
+        let handled = false;
+        for (let k = 0; k < menuButtons.locations.length; k++) {
+          const b = menuButtons.locations[k];
+          if (pointInBtn(p, b)) { loadLocation(b.key); handled = true; break; }
+        }
+        if (handled) continue;
+      }
+      if (menuButtons.play && pointInBtn(p, menuButtons.play)) startFromMenu();
+      continue;
+    }
+    if (gameState === 'gameover') {
+      if (window._restartBtn && pointInBtn(p, window._restartBtn)) { restart(); continue; }
+      if (window._menuBtn && pointInBtn(p, window._menuBtn)) { goToMenu(); continue; }
+      continue;
+    }
+    if (window._weaponBtn && pointInBtn(p, window._weaponBtn)) { cycleWeapon(); continue; }
+    if (window._spinBtn && pointInBtn(p, window._spinBtn)) { activateSpin(); continue; }
+    if (window._medkitBtn && pointInBtn(p, window._medkitBtn)) { useMedkit(); continue; }
+
+    if (!joy.move.active && p.x < W / 2) {
+      joy.move.active = true; joy.move.id = t.identifier;
+      joy.move.baseX = p.x; joy.move.baseY = p.y;
+      joy.move.dx = 0; joy.move.dy = 0;
+    } else if (!joy.aim.active && p.x >= W / 2) {
+      joy.aim.active = true; joy.aim.id = t.identifier;
+      joy.aim.baseX = p.x; joy.aim.baseY = p.y;
+      joy.aim.dx = 0; joy.aim.dy = 0;
+    }
+  }
+}
+function onTouchMove(e) {
+  e.preventDefault();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    const p = getTouchPos(t);
+    if (joy.move.active && joy.move.id === t.identifier) updateJoystick(joy.move, p);
+    if (joy.aim.active && joy.aim.id === t.identifier) updateJoystick(joy.aim, p);
+  }
+}
+function onTouchEnd(e) {
+  e.preventDefault();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (joy.move.active && joy.move.id === t.identifier) {
+      joy.move.active = false; joy.move.id = null;
+      joy.move.dx = 0; joy.move.dy = 0;
+    }
+    if (joy.aim.active && joy.aim.id === t.identifier) {
+      joy.aim.active = false; joy.aim.id = null;
+      joy.aim.dx = 0; joy.aim.dy = 0;
+    }
+  }
+}
+
+canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+
+let mouseDown = false;
+canvas.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  initAudio();
+  if (audioCtx && audioCtx.state === 'suspended') {
+    try { audioCtx.resume(); } catch(e){}
+  }
+  mouseDown = true;
+  const p = { x: e.clientX, y: e.clientY };
+
+  if (window._soundBtn && pointInBtn(p, window._soundBtn)) {
+    if (!audioBlocked) setSoundEnabled(!soundEnabled);
+    return;
+  }
+  if (gameState === 'menu') {
+    if (menuButtons.locations) {
+      for (let k = 0; k < menuButtons.locations.length; k++) {
+        const b = menuButtons.locations[k];
+        if (pointInBtn(p, b)) { loadLocation(b.key); return; }
+      }
+    }
+    if (menuButtons.play && pointInBtn(p, menuButtons.play)) startFromMenu();
+    return;
+  }
+  if (gameState === 'gameover') {
+    if (window._restartBtn && pointInBtn(p, window._restartBtn)) { restart(); return; }
+    if (window._menuBtn && pointInBtn(p, window._menuBtn)) { goToMenu(); return; }
+    return;
+  }
+  if (window._weaponBtn && pointInBtn(p, window._weaponBtn)) { cycleWeapon(); return; }
+  if (window._spinBtn && pointInBtn(p, window._spinBtn)) { activateSpin(); return; }
+  if (window._medkitBtn && pointInBtn(p, window._medkitBtn)) { useMedkit(); return; }
+
+  if (e.button === 2 || p.x >= W / 2) {
+    if (!joy.aim.active) {
+      joy.aim.active = true; joy.aim.id = 'mouse_aim';
+      joy.aim.baseX = p.x; joy.aim.baseY = p.y;
+    }
+  } else {
+    if (!joy.move.active) {
+      joy.move.active = true; joy.move.id = 'mouse_move';
+      joy.move.baseX = p.x; joy.move.baseY = p.y;
+    }
+  }
+});
+canvas.addEventListener('mousemove', (e) => {
+  if (!mouseDown) return;
+  const p = { x: e.clientX, y: e.clientY };
+  if (joy.move.active && joy.move.id === 'mouse_move') updateJoystick(joy.move, p);
+  if (joy.aim.active && joy.aim.id === 'mouse_aim') updateJoystick(joy.aim, p);
+});
+canvas.addEventListener('mouseup', () => {
+  mouseDown = false;
+  if (joy.move.active && joy.move.id === 'mouse_move') {
+    joy.move.active = false; joy.move.id = null; joy.move.dx = 0; joy.move.dy = 0;
+  }
+  if (joy.aim.active && joy.aim.id === 'mouse_aim') {
+    joy.aim.active = false; joy.aim.id = null; joy.aim.dx = 0; joy.aim.dy = 0;
+  }
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
+    if (gameState === 'playing') cycleWeapon();
+  }
+  if (e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') {
+    if (!audioBlocked) setSoundEnabled(!soundEnabled);
+  }
+  if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') {
+    if (gameState === 'playing') activateSpin();
+  }
+  if (e.key === 'h' || e.key === 'H' || e.key === 'р' || e.key === 'Р') {
+    if (gameState === 'playing') useMedkit();
+  }
+});
+
+function goToMenu() {
+  gameState = 'menu';
+  window._restartBtn = null;
+  window._menuBtn = null;
+  window._weaponBtn = null;
+  window._spinBtn = null;
+  window._medkitBtn = null;
+}
+function startFromMenu() {
+  loadLocation(currentLocKey);
+  restart();
+}
+function restart() {
+  const loc = LOCATIONS[currentLocKey];
+  player.x = loc.spawn.x; player.y = loc.spawn.y;
+  player.hp = player.maxHp;
+  player.armor = 0;
+  player.medkits = 0;
+  player.dead = false;
+  player.aimX = 1; player.aimY = 0;
+  player.fireCooldown = 0; player.flash = 0; player.hitFlash = 0;
+  player.rageTime = 0;
+  player.weapon = 'rifle';
+  player.walkPhase = 0;
+  player.runDirX = 0; player.runDirY = 0;
+  player.spinTime = 0;
+  player.spinAngle = 0;
+  player.burning = 0;
+
+  cam.x = player.x; cam.y = player.y;
+  zombies = []; bullets = []; flames = []; fireballs = [];
+  particles = []; bloodDrops = []; bloodPools = []; pickups = [];
+  wave = 0; waveZombiesLeft = 0; waveZombiesAlive = 0;
+  waveTimer = 1.0; spawnTimer = 0;
+  score = 0; aimHoldTimer = 0; pickupTimer = 2;
+
+  joy.move.active = false; joy.move.id = null; joy.move.dx = 0; joy.move.dy = 0;
+  joy.aim.active = false; joy.aim.id = null; joy.aim.dx = 0; joy.aim.dy = 0;
+
+  gameState = 'playing';
+  window._restartBtn = null;
+  window._menuBtn = null;
+}
+
+// ---------- Цикл ----------
+let lastTime = 0;
+function loop(t) {
+  const now = performance.now();
+  if (fpsLastTime === 0) fpsLastTime = now;
+  fpsFrames++;
+  if (now - fpsLastTime >= 500) {
+    fpsValue = (fpsFrames * 1000) / (now - fpsLastTime);
+    fpsFrames = 0;
+    fpsLastTime = now;
+  }
+
+  if (!lastTime) lastTime = t;
+  let dt = (t - lastTime) / 1000;
+  lastTime = t;
+  if (dt > 0.05) dt = 0.05;
+
+  if (gameState === 'playing') {
+    updatePlayer(dt);
+    updateBullets(dt);
+    updateFlames(dt);
+    updateFireballs(dt);
+    updateZombies(dt);
+    updateParticles(dt);
+    updateBlood(dt);
+    updateWaves(dt);
+    updatePickups(dt);
+    updateCamera(dt);
+  }
+
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loadLocation('yard');
+gameState = 'menu';
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
